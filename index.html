@@ -223,15 +223,24 @@ function rKids(v){
   kidList();
 }
 function selKG(id){UI.kg=id;render()}
+function kidMeasurements(k){
+  const details=[];
+  if(Number.isInteger(k.birthYear)&&k.birthYear>=1000&&k.birthYear<=9999)details.push(`${k.birthYear} г.р.`);
+  if(Number.isFinite(k.weight)&&k.weight>0)details.push(`${k.weight.toLocaleString('ru-RU')} кг`);
+  return details.join(' · ');
+}
 function kidList(){
   const q=UI.kq.trim().toLowerCase();
   const ks=S.kids.filter(k=>(UI.arch?k.active===false:k.active!==false)&&(UI.kg==='all'||k.groupId===UI.kg)&&(!q||k.name.toLowerCase().includes(q)||(k.phone||'').includes(q))).sort(byName);
-  $('#klist').innerHTML=ks.length?`<div class="card list">${ks.map(k=>{const b=balance(k),g=G(k.groupId);return `<div class="it" onclick="kidCard('${k.id}')"><div class="t"><b>${esc(k.name)}</b><span class="muted">${esc(g?g.name:'без группы')} · ${PLAN[k.plan]}</span></div><span class="badge ${b.cls}">${b.short}</span></div>`}).join('')}</div><div class="muted" style="text-align:center">Всего: ${ks.length}</div>`:`<div class="empty">${UI.arch?'Архив пуст':'Никого не найдено'}</div>`;
+  $('#klist').innerHTML=ks.length?`<div class="card list">${ks.map(k=>{const b=balance(k),g=G(k.groupId),measurements=kidMeasurements(k);return `<div class="it" onclick="kidCard('${k.id}')"><div class="t"><b>${esc(k.name)}</b><span class="muted">${esc(g?g.name:'без группы')} · ${PLAN[k.plan]}</span>${measurements?`<span class="muted">${measurements}</span>`:''}</div><span class="badge ${b.cls}">${b.short}</span></div>`}).join('')}</div><div class="muted" style="text-align:center">Всего: ${ks.length}</div>`:`<div class="empty">${UI.arch?'Архив пуст':'Никого не найдено'}</div>`;
 }
 function editKid(id,gid){
   const k=id?K(id):{name:'',groupId:gid||S.groups[0].id,parent:'',phone:'',plan:'month',price:'',packSize:8,start:today(),note:'',active:true};
   modal(id?'Изменить данные':'Новый ребёнок',`
   <label class="f">Фамилия Имя*<input id="kName" value="${esc(k.name)}" autocomplete="off"></label>
+  <label class="f">Год рождения<input id="kBirthYear" type="number" inputmode="numeric" min="1000" max="9999" step="1" value="${esc(k.birthYear??'')}"></label>
+  <label class="f">Вес, кг<input id="kWeight" type="number" inputmode="decimal" min="0.1" step="0.1" value="${esc(k.weight??'')}"></label>
+  <label class="f">Пол<select id="kGender"><option value="">Не указан</option><option value="male" ${k.gender==='male'?'selected':''}>М</option><option value="female" ${k.gender==='female'?'selected':''}>Ж</option></select></label>
   <label class="f">Группа<select id="kGroup">${S.groups.map(g=>`<option value="${g.id}" ${g.id===k.groupId?'selected':''}>${esc(g.name)}</option>`).join('')}</select></label>
   <label class="f">Родитель<input id="kParent" value="${esc(k.parent)}"></label>
   <label class="f">Телефон<input id="kPhone" type="tel" value="${esc(k.phone)}"></label>
@@ -244,7 +253,13 @@ function editKid(id,gid){
     const upd=()=>{const p=$('#kPlan').value;$('#kPriceL').textContent=p==='month'?'Стоимость в месяц, ₽':p==='pack'?'Стоимость пакета, ₽':'Стоимость одного занятия, ₽';$('#kPackW').style.display=p==='pack'?'':'none';$('#kStartW').style.display=p==='month'?'':'none'};
     $('#kPlan').onchange=upd;upd();if(!id)setTimeout(()=>$('#kName').focus(),50);
     $('#kSave').onclick=()=>{const name=$('#kName').value.trim();if(!name)return toast('Введите имя');
+      const yearInput=$('#kBirthYear'),weightInput=$('#kWeight'),gender=$('#kGender').value;
+      if(yearInput.validity.badInput||(yearInput.value&&(!/^[0-9]{4}$/.test(yearInput.value)||!yearInput.validity.valid)))return toast('Укажите год рождения четырьмя цифрами');
+      if(!weightInput.validity.valid)return toast('Укажите вес с шагом 0,1 кг');
       const o=id?k:{id:uid(),active:true,created:today()};
+      if(yearInput.value)o.birthYear=yearInput.valueAsNumber;else delete o.birthYear;
+      if(weightInput.value)o.weight=weightInput.valueAsNumber;else delete o.weight;
+      if(gender==='male'||gender==='female')o.gender=gender;else delete o.gender;
       Object.assign(o,{name,groupId:$('#kGroup').value,parent:$('#kParent').value.trim(),phone:$('#kPhone').value.trim(),plan:$('#kPlan').value,price:+$('#kPrice').value||0,packSize:+$('#kPack').value||8,start:$('#kStart').value||today(),note:$('#kNote').value.trim()});
       if(!id)S.kids.push(o);save();closeModal();render();toast('Сохранено');if(id)kidCard(id)}
   });
@@ -252,10 +267,12 @@ function editKid(id,gid){
 function kidCard(id){
   const k=K(id);if(!k)return;const g=G(k.groupId),b=balance(k),marks=kidMarks(k),cm=curMonth();
   const all=count(marks),mon=count(marks.filter(x=>x.date.startsWith(cm)));
+  const measurements=kidMeasurements(k);
   const pays=kidPays(k).sort((a,b)=>a.date<b.date?1:-1);
   const st=c=>`<div class="stats"><div class="stat"><b style="color:var(--p)">${c.P}</b><span>был</span></div><div class="stat"><b style="color:var(--l)">${c.L}</b><span>опозд.${c.min?` (${c.min} мин)`:''}</span></div><div class="stat"><b style="color:var(--a)">${c.A}</b><span>пропуск</span></div><div class="stat"><b style="color:var(--e)">${c.E}</b><span>уважит.</span></div></div>`;
   modal(esc(k.name),`
   <div class="card"><div class="muted">${esc(g?g.name:'без группы')} · ${PLAN[k.plan]} · ${k.plan==='pack'?`${money(k.price)} / ${k.packSize} зан.`:money(k.price)+(k.plan==='month'?'/мес':'/зан.')}</div>
+  ${measurements?`<div class="muted" style="margin-top:4px">${measurements}</div>`:''}
   ${k.parent?`<div style="margin-top:4px">👤 ${esc(k.parent)}</div>`:''}${k.phone?`<div style="margin-top:4px">📞 <a href="tel:${esc(k.phone.replace(/[^\d+]/g,''))}">${esc(k.phone)}</a></div>`:''}
   ${k.note?`<div class="muted" style="margin-top:4px">📝 ${esc(k.note)}</div>`:''}
   <div style="margin-top:10px;font-size:18px;font-weight:700;color:${b.cls==='debt'?'var(--a)':b.cls==='warn'?'#9a6a00':'var(--p)'}">${b.txt}</div>${k.active===false?'<div class="badge" style="display:inline-block;margin-top:6px">в архиве</div>':''}</div>
@@ -374,6 +391,7 @@ function rMore(v){
   <div class="card">
    <div class="muted" style="margin-bottom:8px">${lb?'Последняя: '+new Date(lb).toLocaleString('ru-RU'):'Ещё не делалась'}</div>
    <div class="btns" style="margin-top:0"><button class="btn pri" onclick="backup()">💾 Сохранить файл</button>${canShare()?'<button class="btn" onclick="backup(true)">📤 Отправить (Telegram…)</button>':''}</div>
+   <button class="btn wide" style="margin-top:8px" onclick="exportForTurnir()">Выгрузить детей для турнира</button>
    <button class="btn wide" style="margin-top:8px" onclick="$('#importFile').click()">📂 Восстановить из файла</button>
    <div class="muted" style="margin-top:8px">Через копию можно перенести журнал на другой телефон.</div>
   </div>
@@ -402,8 +420,12 @@ function editGroup(id){
 const canShare=()=>{try{return !!(navigator.canShare&&navigator.canShare({files:[new File(['x'],'x.txt',{type:'text/plain'})]}))}catch(e){return false}};
 function download(name,text,mime){try{const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([text],{type:mime}));a.download=name;document.body.appendChild(a);a.click();setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove()},1500);return true}catch(e){toast('Не удалось сохранить файл');return false}}
 async function shareFile(name,text,mime){try{await navigator.share({files:[new File([text],name,{type:mime})],title:name});return true}catch(e){if(e&&e.name!=='AbortError')toast('Отправка недоступна');return false}}
+const backupJSON=()=>JSON.stringify({app:'attend_journal',v:1,saved:new Date().toISOString(),data:S});
+function exportForTurnir(){
+  if(download(`journal_turnir_${today()}.json`,backupJSON(),'application/json'))toast('Файл для турнира сохранён');
+}
 async function backup(share){
-  const name=`journal_backup_${today()}.json`,text=JSON.stringify({app:'attend_journal',v:1,saved:new Date().toISOString(),data:S});
+  const name=`journal_backup_${today()}.json`,text=backupJSON();
   const ok=share?await shareFile(name,text,'application/json'):download(name,text,'application/json');
   if(ok){S.settings.lastBackup=new Date().toISOString();save();render();toast('Копия сохранена')}
 }
