@@ -125,8 +125,8 @@ const byName=(a,b)=>a.name.localeCompare(b.name,'ru');
 function toast(t){const e=$('#toast');e.textContent=t;e.classList.add('show');clearTimeout(e._t);e._t=setTimeout(()=>e.classList.remove('show'),2200)}
 
 /* ---------- storage ---------- */
-function blank(){return{groups:[],kids:[],att:{},pays:[],settings:{chargeUnexcused:true,monthCredit:true,statusMode:'month',club:'',lastBackup:null,lastChange:null}}}
-function load(){try{const r=localStorage.getItem(KEY);if(r){const o=JSON.parse(r);const b=blank();return Object.assign(b,o,{settings:Object.assign(b.settings,o.settings||{})})}}catch(e){}return blank()}
+function blank(){return{groups:[],kids:[],att:{},pays:[],settings:{chargeUnexcused:true,monthCredit:true,statusMode:'month',accountFrom:curMonth(),club:'',lastBackup:null,lastChange:null}}}
+function load(){try{const r=localStorage.getItem(KEY);if(r){const o=JSON.parse(r);const b=blank();if(!o.settings||!('accountFrom' in o.settings))b.settings.accountFrom='2026-12';return Object.assign(b,o,{settings:Object.assign(b.settings,o.settings||{})})}}catch(e){}return blank()}
 let S=load();
 function save(){S.settings.lastChange=new Date().toISOString();try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){toast('⚠️ Не удалось сохранить данные')}}
 const UI={tab:'journal',group:null,date:today(),pmonth:curMonth(),rmonth:curMonth(),rgroup:null,kq:'',kg:'all',arch:false};
@@ -139,6 +139,9 @@ const attFor=(gid,date)=>S.att[gid+'|'+date]||{};
 function kidMarks(kid){const out=[];for(const key in S.att){const r=S.att[key][kid.id];if(r){const [gid,date]=key.split('|');out.push({date,gid,s:r.s,m:r.m||0})}}return out.sort((a,b)=>a.date<b.date?1:-1)}
 function count(marks){const c={P:0,L:0,A:0,E:0,min:0};marks.forEach(x=>{c[x.s]++;if(x.s==='L')c.min+=+x.m||0});return c}
 const used=c=>c.P+c.L+(S.settings.chargeUnexcused?c.A:0);
+const accFrom=()=>S.settings.accountFrom||'';
+/* Месяц, с которого считаем абонемент: дата начала ребёнка или «Считать оплаты с» — что позже */
+const startYM=kid=>{const a=(kid.start||today()).slice(0,7),b=accFrom();return b&&b>a?b:a};
 const kidPays=kid=>S.pays.filter(p=>p.kidId===kid.id);
 function plannedInMonth(g,ym){if(!g||!g.days||!g.days.length)return 0;const d=pd(ym+'-01'),m=d.getMonth();let n=0;while(d.getMonth()===m){if(g.days.includes(d.getDay()))n++;d.setDate(d.getDate()+1)}return n}
 function heldDates(gid,ym){return Object.keys(S.att).filter(k=>k.startsWith(gid+'|'+ym)&&Object.keys(S.att[k]).length).map(k=>k.split('|')[1])}
@@ -152,15 +155,15 @@ function monthDue(kid,ym,marks){
   return d;
 }
 function balance(kid){
-  const marks=kidMarks(kid),pays=kidPays(kid),paid=pays.reduce((s,p)=>s+(+p.amount||0),0);
+  const marks=kidMarks(kid),pays=kidPays(kid).filter(p=>kid.plan!=='month'||!accFrom()||(p.month||p.date.slice(0,7))>=accFrom()),paid=pays.reduce((s,p)=>s+(+p.amount||0),0);
   if(kid.plan==='pack'){
     const bought=pays.reduce((s,p)=>s+(+p.lessons||0),0),rem=bought-used(count(marks));
     const per=(+kid.price||0)/(+kid.packSize||1);
     return{v:rem,txt:rem<0?`долг ${-rem} зан. (≈${money(-rem*per)})`:`осталось ${rem} зан.`,short:rem<0?`долг ${-rem} зан.`:`${rem} зан.`,cls:rem<0?'debt':rem<=1?'warn':'ok',debt:rem<0?-rem*per:0}
   }
   let due=0;
-  if(kid.plan==='visit')due=used(count(marks))*(+kid.price||0);
-  else{const start=(kid.start||today()).slice(0,7),cm=curMonth();for(let ym=start;ym<=cm;ym=addMonth(ym,1))due+=monthDue(kid,ym,marks)}
+  if(kid.plan==='visit')due=used(count(marks.filter(x=>!accFrom()||x.date.slice(0,7)>=accFrom())))*(+kid.price||0);
+  else{const start=startYM(kid),cm=curMonth();for(let ym=start;ym<=cm;ym=addMonth(ym,1))due+=monthDue(kid,ym,marks)}
   const bal=Math.round(paid-due);
   return{v:bal,txt:bal<0?'долг '+money(-bal):bal>0?'аванс '+money(bal):'оплачено',short:bal<0?'−'+money(-bal):bal>0?'+'+money(bal):'✓ оплачено',cls:bal<0?'debt':'ok',debt:bal<0?-bal:0}
 }
@@ -171,7 +174,7 @@ function monthStatus(kid,ym){
   ym=ym||curMonth();
   if(kid.plan!=='month')return balance(kid);
   const ms=MSHORT[+ym.slice(5)-1],mn=monthName(ym).toLowerCase();
-  const started=(kid.start||'0000').slice(0,7)<=ym;
+  const started=startYM(kid)<=ym;
   const due=started?Math.round(monthDue(kid,ym,kidMarks(kid))):0;
   const paid=kidPays(kid).filter(p=>payMonth(p)===ym).reduce((s,p)=>s+(+p.amount||0),0);
   const rest=due-paid;
@@ -184,6 +187,34 @@ const status=(kid,ym)=>S.settings.statusMode==='total'?balance(kid):monthStatus(
 
 /* ---------- modal ---------- */
 function modal(title,body,mount){const m=$('#modal');m.innerHTML=`<div class="sheet"><h2><span>${title}</span><button onclick="closeModal()">×</button></h2>${body}</div>`;m.classList.remove('hidden');m.onclick=e=>{if(e.target===m)closeModal()};if(mount)mount(m)}
+function help(){modal('Как считаются оплаты',`
+<div class="card" style="line-height:1.5">
+<b>Значок возле имени</b> показывает, оплачен ли <b>текущий месяц</b>:<br>
+<span class="badge ok">✓ дек</span> — месяц оплачен<br>
+<span class="badge debt">не опл. дек</span> — оплаты за месяц нет<br>
+<span class="badge debt">−2 500 ₽ дек</span> — оплачено частично, столько осталось<br>
+1-го числа у всех появляется «не опл.» — это нормально, абонемент на новый месяц ещё не внесён.
+</div>
+<div class="card" style="line-height:1.5"><b>Как внести оплату</b><br>
+1. Нажмите на ребёнка → <b>+ Оплата</b> (или «+ Оплата» во вкладке «Оплаты»).<br>
+2. Сумма подставится сама.<br>
+3. Обязательно выберите <b>«За какой месяц»</b> — от этого зависит значок.<br>
+Заплатили сразу за 2 месяца — внесите две оплаты, по одной на месяц.<br>
+Ошиблись — откройте оплату и нажмите «Удалить».
+</div>
+<div class="card" style="line-height:1.5"><b>Если у ребёнка «долг» за прошлые месяцы</b><br>
+Значит, за эти месяцы в журнале нет оплат. Варианты:<br>
+• деньги были — внесите оплату за тот месяц;<br>
+• месяц не нужно считать — в карточке «Изменить» → поставьте дату начала позже;<br>
+• не считать старые месяцы ни у кого — «Ещё» → <b>«Считать оплаты с»</b>.
+</div>
+<div class="card" style="line-height:1.5"><b>Где смотреть</b><br>
+«Оплаты» — кто не оплатил выбранный месяц (стрелки меняют месяц) и общий долг.<br>
+Карточка ребёнка — статус за месяц и долг за всё время.<br>
+«Отчёт» — посещения и оплата за месяц по группе, можно выгрузить в Excel.<br>
+Уважительный пропуск (болезнь) уменьшает стоимость месяца, если это включено в «Ещё».
+</div>
+<button class="btn pri wide" onclick="closeModal()">Понятно</button>`)}
 function closeModal(){$('#modal').classList.add('hidden');$('#modal').innerHTML=''}
 function ask(text,yes,btn='Удалить'){modal('Подтверждение',`<p>${text}</p><div class="btns"><button class="btn" onclick="closeModal()">Отмена</button><button class="btn red" id="yes">${btn}</button></div>`,m=>m.querySelector('#yes').onclick=()=>{closeModal();yes()})}
 
@@ -275,8 +306,9 @@ function kidCard(id){
   <div class="card"><div class="muted">${esc(g?g.name:'без группы')} · ${PLAN[k.plan]} · ${k.plan==='pack'?`${money(k.price)} / ${k.packSize} зан.`:money(k.price)+(k.plan==='month'?'/мес':'/зан.')}</div>
   ${k.parent?`<div style="margin-top:4px">👤 ${esc(k.parent)}</div>`:''}${k.phone?`<div style="margin-top:4px">📞 <a href="tel:${esc(k.phone.replace(/[^\d+]/g,''))}">${esc(k.phone)}</a></div>`:''}
   ${k.note?`<div class="muted" style="margin-top:4px">📝 ${esc(k.note)}</div>`:''}
-  ${k.plan==='month'?`<div style="margin-top:10px;font-size:18px;font-weight:700;color:${mS.cls==='debt'?'var(--a)':'var(--p)'}">${mS.txt[0].toUpperCase()+mS.txt.slice(1)}</div><div class="muted" style="margin-top:4px">За всё время (с ${fmtFull(k.start||today())}): <b style="color:${b.cls==='debt'?'var(--a)':'var(--p)'}">${b.txt}</b></div>`:`<div style="margin-top:10px;font-size:18px;font-weight:700;color:${b.cls==='debt'?'var(--a)':b.cls==='warn'?'#9a6a00':'var(--p)'}">${b.txt}</div>`}${k.active===false?'<div class="badge" style="display:inline-block;margin-top:6px">в архиве</div>':''}</div>
+  ${k.plan==='month'?`<div style="margin-top:10px;font-size:18px;font-weight:700;color:${mS.cls==='debt'?'var(--a)':'var(--p)'}">${mS.txt[0].toUpperCase()+mS.txt.slice(1)}</div><div class="muted" style="margin-top:4px">За всё время (с ${monthName(startYM(k)).toLowerCase()}): <b style="color:${b.cls==='debt'?'var(--a)':'var(--p)'}">${b.txt}</b></div>`:`<div style="margin-top:10px;font-size:18px;font-weight:700;color:${b.cls==='debt'?'var(--a)':b.cls==='warn'?'#9a6a00':'var(--p)'}">${b.txt}</div>`}${k.active===false?'<div class="badge" style="display:inline-block;margin-top:6px">в архиве</div>':''}</div>
   <div class="btns" style="margin-top:0"><button class="btn pri" onclick="editPay('${k.id}')">+ Оплата</button><button class="btn" onclick="editKid('${k.id}')">Изменить</button></div>
+  <div style="text-align:center;margin:-4px 0 6px"><a href="#" onclick="help();return false">❓ Как считаются оплаты</a></div>
   <h3>${monthName(cm)}</h3>${st(mon)}<h3>За всё время</h3>${st(all)}
   <h3>Оплаты</h3><div class="card hist">${pays.length?pays.map(p=>`<div><span>${fmtFull(p.date)} · ${money(p.amount)}${p.lessons?` · ${p.lessons} зан.`:''}${p.month?` · за ${monthName(p.month).toLowerCase()}`:''}${p.note?' · '+esc(p.note):''}</span><a href="#" onclick="delPay('${p.id}','${k.id}');return false">✕</a></div>`).join(''):'<span class="muted">Оплат нет</span>'}</div>
   <h3>Посещения</h3><div class="card hist">${marks.length?marks.slice(0,40).map(x=>`<div><span>${fmtDate(x.date)}${x.gid!==k.groupId&&G(x.gid)?' · '+esc(G(x.gid).name):''}</span><b style="color:var(--${ST[x.s].c})">${ST[x.s].t}${x.s==='L'&&x.m?` ${x.m} мин`:''}</b></div>`).join(''):'<span class="muted">Отметок нет</span>'}</div>
@@ -296,6 +328,7 @@ function rPays(v){
   v.innerHTML=`<div class="card datebar"><button class="ib" onclick="UI.pmonth=addMonth(UI.pmonth,-1);render()">‹</button><b style="flex:1;text-align:center">${monthName(ym)}</b><button class="ib" onclick="UI.pmonth=addMonth(UI.pmonth,1);render()">›</button></div>
   <div class="stats"><div class="stat"><b>${money(total)}</b><span>получено за месяц</span></div><div class="stat"><b>${ps.length}</b><span>оплат</span></div><div class="stat"><b style="color:var(--a)">${money(debtors.reduce((s,x)=>s+x.b.debt,0))}</b><span>не оплачено за ${monthName(ym).toLowerCase().split(' ')[0]}</span></div></div>
   <div class="muted" style="text-align:center;margin:-4px 0 8px">Общий долг за всё время: <b style="color:var(--a)">${money(totalDebt)}</b></div>
+  <button class="btn wide" style="margin-bottom:6px" onclick="help()">❓ Как работает учёт оплат</button>
   <h3>Не оплатили за ${monthName(ym).toLowerCase()} и заканчивается пакет (${debtors.length})</h3>
   <div class="card list">${debtors.length?debtors.map(x=>`<div class="it" onclick="editPay('${x.k.id}')"><div class="t"><b>${esc(x.k.name)}</b><span class="muted">${esc(G(x.k.groupId)?.name||'')}${x.k.phone?' · '+esc(x.k.phone):''}</span></div><span class="badge ${x.b.cls}">${x.b.short}</span></div>`).join(''):'<span class="muted">Долгов нет 👍</span>'}</div>
   <h3>Оплаты за ${monthName(ym).toLowerCase()}</h3>
@@ -383,8 +416,10 @@ function rMore(v){
   <h3>Группы</h3>
   <div class="card list">${S.groups.length?S.groups.map(g=>`<div class="it" onclick="editGroup('${g.id}')"><div class="t"><b>${esc(g.name)}</b><span class="muted">${(g.days||[]).length?WD_ORDER.filter(d=>g.days.includes(d)).map(d=>WD[d]).join(', '):'дни не заданы'}${g.time?' · '+esc(g.time):''} · детей: ${groupKids(g.id).length}</span></div><span class="muted">›</span></div>`).join(''):'<span class="muted">Групп пока нет</span>'}</div>
   <button class="btn wide" onclick="editGroup()">+ Добавить группу</button>
+  <button class="btn wide" style="margin-top:10px" onclick="help()">❓ Справка: как работает учёт оплат</button>
   <h3>Правила учёта</h3>
   <div class="card">
+   <label class="sw"><span>Считать оплаты с месяца<br><span class="muted">более ранние месяцы не попадают в долг (пусто — с даты начала каждого ребёнка)</span></span><input type="month" style="width:170px;flex:none" value="${esc(accFrom())}" onchange="S.settings.accountFrom=this.value;save();render()"></label>
    <label class="sw"><span>Неуважительный пропуск списывает занятие<br><span class="muted">для пакетов и разовых</span></span><input type="checkbox" ${S.settings.chargeUnexcused?'checked':''} onchange="S.settings.chargeUnexcused=this.checked;save()"></label>
    <label class="sw"><span>Перерасчёт месячного абонемента за уважительные пропуски<br><span class="muted">стоимость уменьшается пропорционально занятиям по расписанию</span></span><input type="checkbox" ${S.settings.monthCredit?'checked':''} onchange="S.settings.monthCredit=this.checked;save()"></label>
    <label class="sw"><span>Показывать общий долг за всё время<br><span class="muted">выкл. — в журнале и списке видно, оплачен ли текущий месяц (рекомендуется)</span></span><input type="checkbox" ${S.settings.statusMode==='total'?'checked':''} onchange="S.settings.statusMode=this.checked?'total':'month';save();render()"></label>
@@ -400,7 +435,7 @@ function rMore(v){
   <h3>Установка на телефон</h3>
   <div class="card muted">Android (Chrome): меню ⋮ → «Добавить на главный экран» / «Установить приложение».<br>iPhone (Safari): кнопка «Поделиться» → «На экран “Домой”».<br>После этого журнал открывается с иконки и работает без интернета.<br><br>Хранилище: <span id="persist">проверка…</span></div>
   <button class="btn red wide" style="margin-top:14px" onclick="ask('Удалить ВСЕ данные журнала с этого устройства? Сначала сделайте резервную копию.',()=>{S=blank();save();render();toast('Данные удалены')},'Удалить всё')">Удалить все данные</button>
-  <div class="muted" style="text-align:center;margin:14px 0">Журнал тренировок · v1.0</div>`;
+  <div class="muted" style="text-align:center;margin:14px 0">Журнал тренировок · v1.1</div>`;
   if(navigator.storage&&navigator.storage.persisted)navigator.storage.persisted().then(p=>{const e=$('#persist');if(e)e.textContent=p?'защищено от автоочистки ✓':'обычное (установите на главный экран для надёжности)'}).catch(()=>{});else $('#persist').textContent='—';
 }
 function editGroup(id){
@@ -432,6 +467,7 @@ $('#importFile').onchange=e=>{const f=e.target.files[0];e.target.value='';if(!f)
 
 /* ---------- start ---------- */
 render();
+if(!S.settings.seenHelp11){S.settings.seenHelp11=true;save();if(S.kids.length)setTimeout(()=>{help();$('#modal h2 span').textContent='Обновление: как теперь считаются оплаты'},300)}
 if('serviceWorker' in navigator&&/^https?:/.test(location.protocol))navigator.serviceWorker.register('sw.js').catch(()=>{});
 if(navigator.storage&&navigator.storage.persist)navigator.storage.persist().catch(()=>{});
 </script>
